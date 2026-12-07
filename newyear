@@ -1,0 +1,324 @@
+#!/usr/bin/env perl
+# Новорічні анімації для терміналу (WSL + WezTerm)
+# Запуск: perl newyear.pl [tree|snow|fireworks|countdown|all]
+# Вихід: Ctrl-C
+use strict;
+use warnings;
+use utf8;
+use Time::HiRes qw(sleep time);
+use Time::Local qw(timelocal);
+
+binmode(STDOUT, ':utf8');
+$| = 1;
+
+my $MSG = "Happy New Year!";
+my ($H, $W) = term_size();
+
+sub term_size {
+    my $s = `stty size 2>/dev/null` // '';
+    return ($1, $2) if $s =~ /(\d+)\s+(\d+)/;
+    return (24, 80);
+}
+
+$SIG{WINCH} = sub { ($H, $W) = term_size() };
+$SIG{INT} = $SIG{TERM} = sub { exit 0 };
+
+print "\e[?1049h\e[?25l\e[2J";
+END { print "\e[0m\e[?25h\e[?1049l" }
+
+# ---------- "полотно" без мерехтіння ----------
+my @cells;
+
+sub clear_canvas {
+    @cells = map { [ map { [ ' ', 0 ] } 1 .. $W ] } 1 .. $H;
+}
+
+sub put {
+    my ($y, $x, $ch, $c) = @_;
+    $y = int($y); $x = int($x);
+    return if $y < 0 || $y >= $H || $x < 0 || $x >= $W;
+    $cells[$y][$x] = [ $ch, $c ];
+}
+
+sub text_at {
+    my ($y, $x, $s, $c) = @_;
+    my $i = 0;
+    put($y, $x + $i++, $_, $c) for split //, $s;
+}
+
+sub text_center {
+    my ($y, $s, $c) = @_;
+    text_at($y, int(($W - length $s) / 2), $s, $c);
+}
+
+sub render {
+    my $out = '';
+    for my $y (0 .. $H - 1) {
+        $out .= "\e[" . ($y + 1) . ";1H";
+        my $last = -1;
+        for my $x (0 .. $W - 1) {
+            my ($ch, $c) = @{ $cells[$y][$x] };
+            if ($c != $last) {
+                $out .= $c ? "\e[38;5;${c}m" : "\e[0m";
+                $last = $c;
+            }
+            $out .= $ch;
+        }
+        $out .= "\e[0m";
+    }
+    print $out;
+}
+
+# ---------- сніг ----------
+my @SNOW_CH = ('*', '·', '❅', '❆', '.');
+my @SNOW_C  = (15, 255, 253, 111, 159);
+
+sub make_flakes {
+    my $n = int($W * $H / 60) || 10;
+    return map { new_flake(1) } 1 .. $n;
+}
+
+sub new_flake {
+    my $anywhere = shift;
+    return {
+        x  => rand($W),
+        y  => $anywhere ? rand($H) : 0,
+        v  => 0.15 + rand(0.5),
+        ph => rand(6.28),
+        ch => $SNOW_CH[ rand @SNOW_CH ],
+        c  => $SNOW_C[ rand @SNOW_C ],
+    };
+}
+
+sub draw_snow {
+    my ($fl, $t) = @_;
+    for my $f (@$fl) {
+        $f->{y} += $f->{v};
+        $f->{x} += sin($t * 1.5 + $f->{ph}) * 0.15;
+        %$f = %{ new_flake(0) } if $f->{y} >= $H;
+        put($f->{y}, $f->{x}, $f->{ch}, $f->{c});
+    }
+}
+
+sub scene_snow {
+    my $dur = shift;
+    my $t0  = time;
+    my $end = $dur ? $t0 + $dur : 9e99;
+    my @fl  = make_flakes();
+    my @pal = (51, 87, 123, 159, 195, 231, 195, 159, 123, 87);
+    while (time < $end) {
+        my $t = time - $t0;
+        clear_canvas();
+        draw_snow(\@fl, $t);
+        text_center(int($H / 2), $MSG, $pal[ int($t * 6) % @pal ]);
+        render();
+        sleep 0.05;
+    }
+}
+
+# ---------- ялинка ----------
+sub scene_tree {
+    my $dur = shift;
+    my $t0  = time;
+    my $end = $dur ? $t0 + $dur : 9e99;
+    my @fl  = make_flakes();
+    my @lights = (196, 226, 51, 201, 208, 21);
+    my @greens = (22, 28, 34, 40);
+    my @msgpal = (196, 202, 226, 46, 51, 201);
+    while (time < $end) {
+        my $t = time - $t0;
+        clear_canvas();
+        draw_snow(\@fl, $t);
+
+        my $h = $H - 6;
+        $h = 18 if $h > 18;
+        $h = 6  if $h < 6;
+        my $cx  = int($W / 2);
+        my $top = int(($H - $h - 4) / 2);
+        $top = 0 if $top < 0;
+
+        # зірка
+        put($top, $cx, '★', (int($t * 4) % 2) ? 226 : 231);
+
+        # гілки
+        for my $r (0 .. $h - 1) {
+            my $y    = $top + 1 + $r;
+            my $half = int($r * 0.8) + 1;
+            for my $x ($cx - $half .. $cx + $half) {
+                if ((($y * 31 + $x * 17) % 11) == 0) {
+                    my $ph = ($y * 7 + $x) % 6;
+                    put($y, $x, '●', $lights[ (int($t * 3) + $ph) % 6 ]);
+                } else {
+                    put($y, $x, (($x + $y) % 2 ? '^' : '*'), $greens[ ($x * 3 + $y) % 4 ]);
+                }
+            }
+        }
+
+        # стовбур
+        for my $y ($top + 1 + $h .. $top + 2 + $h) {
+            put($y, $_, '█', 94) for $cx - 1 .. $cx + 1;
+        }
+
+        text_center($top + $h + 4, $MSG, $msgpal[ int($t * 4) % @msgpal ]);
+        render();
+        sleep 0.05;
+    }
+}
+
+# ---------- салют ----------
+my @FW_PAL = (
+    [231, 226, 178], [231, 51, 27], [231, 201, 126],
+    [231, 46, 28],   [231, 208, 130], [231, 213, 90],
+);
+
+sub scene_fireworks {
+    my ($dur, $msg) = @_;
+    my $t0  = time;
+    my $end = $dur ? $t0 + $dur : 9e99;
+    my (@rockets, @parts);
+    my @msgpal = (196, 202, 226, 46, 51, 201);
+
+    while (time < $end) {
+        my $t = time - $t0;
+        if (rand() < 0.07) {
+            push @rockets, {
+                x  => 3 + rand($W - 6),
+                y  => $H - 1,
+                ty => 2 + rand($H * 0.45),
+            };
+        }
+
+        clear_canvas();
+
+        my @keep;
+        for my $r (@rockets) {
+            $r->{y} -= 0.8;
+            if ($r->{y} <= $r->{ty}) {
+                my $n   = 40 + int(rand(30));
+                my $pal = $FW_PAL[ rand @FW_PAL ];
+                for my $i (0 .. $n - 1) {
+                    my $a  = 6.2832 * $i / $n;
+                    my $sp = 0.5 + rand(0.9);
+                    push @parts, {
+                        x    => $r->{x}, y => $r->{y},
+                        vx   => cos($a) * $sp * 2,   # символи вужчі за висоту
+                        vy   => sin($a) * $sp,
+                        life => 1,
+                        pal  => $pal,
+                    };
+                }
+            } else {
+                put($r->{y},     $r->{x}, '|', 250);
+                put($r->{y} + 1, $r->{x}, ':', 244);
+                push @keep, $r;
+            }
+        }
+        @rockets = @keep;
+
+        my @alive;
+        for my $p (@parts) {
+            $p->{x}  += $p->{vx};
+            $p->{y}  += $p->{vy};
+            $p->{vy} += 0.03;
+            $p->{vx} *= 0.97;
+            $p->{vy} *= 0.97;
+            $p->{life} -= 0.025;
+            next if $p->{life} <= 0;
+            my $l  = $p->{life};
+            my $ch = $l > 0.6 ? '*' : $l > 0.3 ? '+' : '·';
+            my $c  = $p->{pal}[ $l > 0.66 ? 0 : $l > 0.33 ? 1 : 2 ];
+            put($p->{y}, $p->{x}, $ch, $c);
+            push @alive, $p;
+        }
+        @parts = @alive;
+
+        text_center(int($H / 2), $msg, $msgpal[ int($t * 6) % @msgpal ]) if $msg;
+        render();
+        sleep 0.04;
+    }
+}
+
+# ---------- зворотний відлік ----------
+my %FONT = (
+    0 => [ "###", "# #", "# #", "# #", "###" ],
+    1 => [ " # ", "## ", " # ", " # ", "###" ],
+    2 => [ "###", "  #", "###", "#  ", "###" ],
+    3 => [ "###", "  #", "###", "  #", "###" ],
+    4 => [ "# #", "# #", "###", "  #", "  #" ],
+    5 => [ "###", "#  ", "###", "  #", "###" ],
+    6 => [ "###", "#  ", "###", "# #", "###" ],
+    7 => [ "###", "  #", "  #", "  #", "  #" ],
+    8 => [ "###", "# #", "###", "# #", "###" ],
+    9 => [ "###", "# #", "###", "  #", "###" ],
+    ':' => [ "   ", " # ", "   ", " # ", "   " ],
+);
+
+sub scene_countdown {
+    my $dur = shift;
+    my $t0  = time;
+    my $end = $dur ? $t0 + $dur : 9e99;
+    my @fl  = make_flakes();
+    my @lt  = localtime();
+    my $target = timelocal(0, 0, 0, 1, 0, $lt[5] + 1);   # 1 січня наступного року
+    my $year   = $lt[5] + 1900 + 1;
+
+    while (time < $end) {
+        my $t    = time - $t0;
+        my $left = $target - int(time);
+        if ($left <= 0) {
+            scene_fireworks(0, $MSG);
+            return;
+        }
+        my $d = int($left / 86400);
+        my $h = int($left % 86400 / 3600);
+        my $m = int($left % 3600 / 60);
+        my $s = $left % 60;
+        my $str = ($d > 0 ? sprintf('%02d:', $d) : '') . sprintf('%02d:%02d:%02d', $h, $m, $s);
+
+        my $scale = $W >= 80 ? 2 : 1;
+        my $gw    = 3 * $scale + 1;
+        my $total = length($str) * $gw - 1;
+        my $x0    = int(($W - $total) / 2);
+        my $y0    = int($H / 2) - 3;
+
+        clear_canvas();
+        draw_snow(\@fl, $t);
+
+        text_center($y0 - 2, "До Нового $year року залишилось:", 51);
+        my $i = 0;
+        for my $chr (split //, $str) {
+            my $g = $FONT{$chr};
+            for my $row (0 .. 4) {
+                my @px = split //, $g->[$row];
+                for my $col (0 .. 2) {
+                    next unless $px[$col] eq '#';
+                    put($y0 + $row, $x0 + $i * $gw + $col * $scale + $_, '█', 226) for 0 .. $scale - 1;
+                }
+            }
+            $i++;
+        }
+        render();
+        sleep 0.05;
+    }
+}
+
+# ---------- запуск ----------
+my %SCENES = (
+    tree      => \&scene_tree,
+    snow      => \&scene_snow,
+    fireworks => sub { scene_fireworks($_[0], $MSG) },
+    countdown => \&scene_countdown,
+);
+
+my $mode = shift // 'all';
+
+if ($mode eq 'all') {
+    while (1) {
+        $SCENES{$_}->(15) for qw(tree snow fireworks);
+    }
+} elsif ($SCENES{$mode}) {
+    $SCENES{$mode}->(0);
+} else {
+    print "\e[?1049l\e[?25h";
+    die "Використання: perl $0 [tree|snow|fireworks|countdown|all]\n";
+}
