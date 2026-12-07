@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+
+# MATRIX CINEMATIC v3
+# WezTerm / Gruvbox / TrueColor / UTF-8
+
+# Animation settings
+delay=0.045
+spacing=2
+min_length=8
+max_length=30
+
+# Gruvbox Dark Medium background
+bg_r=40
+bg_g=40
+bg_b=40
+
+# Matrix foreground
+fg_r=0
+fg_g=255
+fg_b=64
+
+chars='ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+
+declare -a head length speed brightness
+declare -a glyph palette
+
+resize=1
+frame=0
+
+cleanup() {
+    printf '\e[0m\e[?7h\e[?25h\e[?1049l'
+}
+
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+trap 'resize=1' WINCH
+
+printf '\e[?1049h\e[0m\e[2J\e[?25l\e[?7l'
+
+initialize() {
+    cols=$(tput cols)
+    rows=$(tput lines)
+
+    head=()
+    length=()
+    speed=()
+    brightness=()
+    glyph=()
+
+    for ((x=0; x<cols; x+=spacing)); do
+        head[x]=$((-RANDOM % rows))
+        length[x]=$((min_length + RANDOM % \
+            (max_length - min_length + 1)))
+        speed[x]=$((1 + RANDOM % 4))
+        brightness[x]=$((100 + RANDOM % 156))
+    done
+
+    # Blend foreground into Gruvbox background
+    for ((i=0; i<256; i++)); do
+
+        r=$((bg_r + (fg_r - bg_r) * i / 255))
+        g=$((bg_g + (fg_g - bg_g) * i / 255))
+        b=$((bg_b + (fg_b - bg_b) * i / 255))
+
+        palette[i]="\e[38;2;${r};${g};${b}m"
+
+    done
+
+    printf '\e[0m\e[49m\e[2J'
+    resize=0
+}
+
+while true; do
+
+    if ((resize)); then
+        initialize
+    fi
+
+    buffer=""
+
+    for ((x=0; x<cols; x+=spacing)); do
+
+        if ((frame % speed[x] != 0)); then
+            continue
+        fi
+
+        y=${head[x]}
+        len=${length[x]}
+        bright=${brightness[x]}
+        col=$((x + 1))
+
+        # Erase the last character using default background
+        tail=$((y - len))
+
+        if ((tail >= 1 && tail <= rows)); then
+            buffer+="\e[0m\e[49m\e[${tail};${col}H "
+        fi
+
+        # Draw the stream
+        for ((k=0; k<len; k++)); do
+
+            pos=$((y - k))
+
+            ((pos >= 1 && pos <= rows)) || continue
+
+            idx=$((pos * cols + x))
+
+            # Random character mutation
+            if ((k == 0 || RANDOM % 12 == 0)) ||
+               [[ -z ${glyph[idx]} ]]; then
+
+                glyph[idx]=${chars:RANDOM%${#chars}:1}
+
+            fi
+
+            ch=${glyph[idx]}
+
+            # Bright stream head
+            if ((k == 0)); then
+
+                color='\e[38;2;220;255;230m'
+
+            elif ((k == 1)); then
+
+                color='\e[38;2;100;255;140m'
+
+            else
+
+                # Smooth fade into background
+                fade=$((len - k))
+                intensity=$((bright * fade * fade / \
+                    (len * len)))
+
+                color=${palette[intensity]}
+
+            fi
+
+            buffer+="\e[${pos};${col}H${color}${ch}"
+
+        done
+
+        head[x]=$((y + 1))
+
+        # Restart stream
+        if ((y - len > rows)); then
+
+            head[x]=$((-RANDOM % (rows / 2 + 1)))
+
+            length[x]=$((min_length + RANDOM % \
+                (max_length - min_length + 1)))
+
+            speed[x]=$((1 + RANDOM % 4))
+            brightness[x]=$((100 + RANDOM % 156))
+
+        fi
+
+    done
+
+    printf '%b' "$buffer"
+
+    frame=$((frame + 1))
+
+    sleep "$delay"
+
+done
